@@ -384,6 +384,7 @@ describe('dedup', () => {
   it('treats company names that differ only by a suffix as the same company', () => {
     expect(jobKey('Stefanini Group', 'QA Lead')).toBe(jobKey('Stefanini', 'QA Lead'));
     expect(jobKey('Acme Ltda.', 'QA')).toBe(jobKey('ACME', 'qa'));
+    expect(jobKey('INDT Innovation', 'QA')).toBe(jobKey('indt', 'QA'));
     expect(jobKey('Group', 'QA')).toBe('group|qa'); // a name made only of suffixes is kept
     expect(jobKey('Acme', 'QA')).not.toBe(jobKey('Beta', 'QA'));
   });
