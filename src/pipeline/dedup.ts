@@ -5,7 +5,7 @@ import { canonicalUrl } from './url.js';
 
 /** Legal and descriptive suffixes that differ between sources for the same company ("Stefanini" / "Stefanini Group"). */
 const COMPANY_SUFFIX =
-  /\b(inc|ltda|ltd|limited|llc|corp|corporation|co|company|sa|s a|gmbh|group|grupo|holding|brasil|brazil|technologies|technology|tecnologia|solutions|solucoes)\b/g;
+  /\b(inc|ltda|ltd|limited|llc|corp|corporation|co|company|sa|s a|gmbh|group|grupo|holding|brasil|brazil|technologies|technology|tecnologia|solutions|solucoes|innovation)\b/g;
 
 /** "Banco Plata" on one source is "Plata" on another. */
 const COMPANY_PREFIX = /^(?:banco|bank|grupo|group|the)\s+/;
