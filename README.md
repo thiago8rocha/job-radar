@@ -25,12 +25,21 @@ Everything personal (your searches, companies and history) lives in your own **p
 
 ### Reliable schedule (recommended)
 
-GitHub delays scheduled workflows under load and can drop them, most of all between 00:00 and 08:00 UTC. The `schedule` in the example `collect` workflow is only a fallback (07:17 and 13:47 in Brasília). For runs at the time you pick, call the workflow from a free external scheduler such as [cron-job.org](https://cron-job.org):
+GitHub delays scheduled workflows under load and can drop them, most of all between 00:00 and 08:00 UTC. In practice the delay is often several hours and sometimes a whole day: a Monday `weekly` arriving at night, a Wednesday `discover` running on Thursday. The `schedule` in the example workflows is only a fallback. For runs at the time you pick, call each workflow from a free external scheduler such as [cron-job.org](https://cron-job.org):
 
 1. Create a [fine-grained token](https://github.com/settings/personal-access-tokens/new) limited to your private repo, with only the permission *Actions: read and write*.
-2. Schedule `POST https://api.github.com/repos/<owner>/<repo>/actions/workflows/collect.yml/dispatches` with the headers `Authorization: Bearer <token>`, `Accept: application/vnd.github+json` and the body `{"ref":"main"}`. Suggested times: 07:00 and 14:00 Brasília, Monday to Friday.
+2. Schedule `POST https://api.github.com/repos/<owner>/<repo>/actions/workflows/<workflow>.yml/dispatches` with the headers `Authorization: Bearer <token>`, `Accept: application/vnd.github+json` and the body `{"ref":"<default branch>"}`. One job per workflow; on cron-job.org, set up the first one and clone it for the others, changing only the URL and the time:
 
-A guard job skips any run when a collect succeeded in the last `min-interval-hours` (default 4), so the external trigger and the fallback never both run. Tick `force` on a manual run to bypass it. The Metrics issue shows when the last collect succeeded and warns if it is stale.
+   | Workflow | Suggested time (Brasília) |
+   | --- | --- |
+   | `collect` | 07:00 and 14:00, Monday to Friday |
+   | `weekly` | Monday, 09:00 |
+   | `discover` | Wednesday, 09:00 |
+   | `sweep` | Saturday, 11:17 |
+
+3. Once the external jobs run, remove the `schedule` block from those workflows, so GitHub does not start a second, late run.
+
+For `collect` the fallback can stay: a guard job skips any run when a collect succeeded in the last `min-interval-hours` (default 4), so the external trigger and the fallback never both run. Tick `force` on a manual run to bypass it. The Metrics issue shows when the last collect succeeded and warns if it is stale.
 
 ## How a job moves
 
