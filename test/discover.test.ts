@@ -6,7 +6,7 @@ import { emptyCompaniesState, saveCompaniesState } from '../src/state/companies.
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { discover } from '../src/commands/discover.js';
+import { discover, proposalLines, proposedIn } from '../src/commands/discover.js';
 import { parseConfig } from '../src/config/load.js';
 import { ATS, emptyByAts } from '../src/adapters/ats.js';
 import { buildCompaniesSchema, companyRefs } from '../src/config/schema.js';
@@ -86,13 +86,15 @@ describe('companies.yml editing', () => {
 
 describe('discover', () => {
   const CONFIG = `
+search:
+  include: [QA]
 discovery:
   enabled: true
   queries: ['site:boards.greenhouse.io "QA" remote', 'site:inhire.app/vagas QA']
   max_archive_queries: 0
 `;
 
-  type Pull = { number: number; head: { ref: string }; body?: string };
+  type Pull = { number: number; head: { ref: string }; body?: string; closed_at?: string };
   function setup(configText = CONFIG, current: string | null = COMPANIES, openPulls: Pull[] = [], closedPulls: Pull[] = []) {
     const fake = fakeContext();
     (fake.ctx.octokit as any).paginate = vi.fn(async () => closedPulls);
@@ -172,23 +174,59 @@ discovery:
     expect(rest.git.createRef).not.toHaveBeenCalled();
   });
 
-  it('does not propose again what an earlier discovery pull request proposed', async () => {
+  const checked: string[] = [];
+  const recordCheck = (slug: string) =>
+    http.get(`https://boards-api.greenhouse.io/v1/boards/${slug}/jobs`, () => {
+      checked.push(slug);
+      return board(1);
+    });
+  const discoveryPull = (number: number, body: string, closed_at = '2026-10-09T12:00:00Z'): Pull => ({ number, head: { ref: `job-radar/discovery-${closed_at.slice(0, 10)}` }, body, closed_at });
+
+  it('does not propose again what a recent discovery pull request proposed', async () => {
     mockSearch(['https://boards.greenhouse.io/gitlab/jobs/1', 'https://boards.greenhouse.io/ghost/jobs/2', 'https://boards.greenhouse.io/stripe/jobs/3']);
-    server.use(
-      http.get('https://boards-api.greenhouse.io/v1/boards/stripe/jobs', () => board(1)),
-      http.get('https://boards-api.greenhouse.io/v1/boards/gitlab/jobs', () => {
-        throw new Error('a company turned down before must not be checked again');
-      }),
-      http.get('https://boards-api.greenhouse.io/v1/boards/ghost/jobs', () => {
-        throw new Error('a company turned down before must not be checked again');
-      }),
-    );
-    const turnedDown = { number: 3, head: { ref: 'job-radar/discovery-2026-10-02' }, body: '- **greenhouse**: `gitlab`, `ghost`\n- **quickin**: `acme`' };
-    const unrelated = { number: 4, head: { ref: 'feature/x' }, body: '- **greenhouse**: `stripe`' };
+    checked.length = 0;
+    server.use(recordCheck('stripe'), recordCheck('gitlab'), recordCheck('ghost'));
+    const turnedDown = discoveryPull(3, '- **greenhouse**: `gitlab`, `ghost`\n- **quickin**: `acme`');
+    const unrelated = { number: 4, head: { ref: 'feature/x' }, body: '- **greenhouse**: `stripe`', closed_at: '2026-10-09T12:00:00Z' };
     const { ctx, rest } = setup(CONFIG, COMPANIES, [], [turnedDown, unrelated]);
     const result = await discover(ctx, options());
     expect(result.found).toEqual({ ...emptyByAts(), greenhouse: ['stripe'] });
+    expect(checked).toEqual(['stripe']);
     expect((ctx.octokit as any).paginate).toHaveBeenCalledWith(rest.pulls.list, expect.objectContaining({ state: 'closed' }));
+  });
+
+  it('proposes a turned-down company again once discovery.forget_after_days have passed', async () => {
+    mockSearch(['https://boards.greenhouse.io/gitlab/jobs/1']);
+    server.use(http.get('https://boards-api.greenhouse.io/v1/boards/gitlab/jobs', () => board(1)));
+    const old = discoveryPull(3, '- **greenhouse**: `gitlab`', '2026-07-01T12:00:00Z');
+    const { ctx } = setup(`${CONFIG}  forget_after_days: 90\n`, COMPANIES, [], [old]);
+    const result = await discover(ctx, options());
+    expect(result.found.greenhouse).toEqual(['gitlab']);
+  });
+
+  it('warns when a discovery pull request lists no company it can read', async () => {
+    mockSearch([]);
+    const { ctx, log } = setup(CONFIG, COMPANIES, [], [discoveryPull(3, 'The list moved somewhere else.')]);
+    await discover(ctx, options());
+    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('pull request #3'));
+  });
+
+  it('reads back the companies it writes in the pull request body', () => {
+    const found = { ...emptyByAts<string>(), greenhouse: ['gitlab', 'ghost'], quickin: ['acme'] };
+    expect(proposedIn(['Intro', '', ...proposalLines(found), '', 'Outro'].join('\n'))).toEqual(found);
+  });
+
+  it('leaves out boards with no posting that passes the title filter', async () => {
+    mockSearch(['https://boards.greenhouse.io/bakery/jobs/1']);
+    server.use(
+      http.get('https://boards-api.greenhouse.io/v1/boards/bakery/jobs', () =>
+        HttpResponse.json({ jobs: [{ id: 1, title: 'Baker', absolute_url: 'https://x.test/1' }] }),
+      ),
+    );
+    const { ctx, rest } = setup();
+    const result = await discover(ctx, options());
+    expect(result.found).toEqual(emptyByAts());
+    expect(rest.pulls.create).not.toHaveBeenCalled();
   });
 
   it('only reports in a dry run', async () => {

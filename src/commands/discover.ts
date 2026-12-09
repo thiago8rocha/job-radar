@@ -2,10 +2,12 @@ import { ADAPTERS } from '../adapters/index.js';
 import { serpApiSearch } from '../adapters/serpapi.js';
 import type { AnySourceAdapter, FetchContext } from '../adapters/types.js';
 import { emptyByAts } from '../adapters/ats.js';
+import { isRelevantPosting } from '../adapters/common.js';
 import type { Companies } from '../config/schema.js';
 import { addCompanies, listedSlugs, parseCompaniesText } from '../discovery/companies-file.js';
 import { companiesFromLinks, type DiscoveredCompanies } from '../discovery/links.js';
 import { archivedLinks } from '../discovery/wayback.js';
+import { createFilter, type JobFilter } from '../pipeline/filter.js';
 import { createHttpClient, type HttpClient } from '../util/http.js';
 import { DEFAULT_COMPANIES_STATE_PATH, harvestedCandidates, loadCompaniesState } from '../state/companies.js';
 import type { Context } from './context.js';
@@ -35,14 +37,33 @@ function mergeDiscovered(a: DiscoveredCompanies, b: DiscoveredCompanies): Discov
   return merged;
 }
 
-/** Every slug an earlier discovery pull request proposed: merged ones are listed, the rest were turned down. */
-async function proposedBefore(ctx: Context): Promise<DiscoveredCompanies> {
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The pull request body lists the proposal in this form, and `proposedIn` reads it back: keep the two together. */
+export function proposalLines(found: DiscoveredCompanies): string[] {
+  return (Object.keys(found) as Array<keyof DiscoveredCompanies>)
+    .filter((ats) => found[ats].length > 0)
+    .map((ats) => `- **${ats}**: ${found[ats].map((slug) => `\`${slug}\``).join(', ')}`);
+}
+
+export function proposedIn(body: string): DiscoveredCompanies {
   const proposed = emptyByAts<string>();
+  for (const [, ats, slugs] of body.matchAll(/^- \*\*(\w+)\*\*: (.+)$/gm)) {
+    if (ats! in proposed) proposed[ats as keyof DiscoveredCompanies].push(...[...slugs!.matchAll(/`([^`]+)`/g)].map((match) => match[1]!));
+  }
+  return proposed;
+}
+
+/** Slugs that recent discovery pull requests proposed: merged ones are listed, the rest were turned down. */
+async function proposedBefore(ctx: Context, now: Date): Promise<DiscoveredCompanies> {
+  const since = now.getTime() - ctx.config.discovery.forget_after_days * DAY_MS;
   const pulls = await ctx.octokit.paginate(ctx.octokit.rest.pulls.list, { ...ctx.repo, state: 'closed', per_page: 100 });
-  for (const pull of pulls.filter((candidate) => candidate.head.ref.startsWith(BRANCH_PREFIX))) {
-    for (const [, ats, slugs] of (pull.body ?? '').matchAll(/^- \*\*(\w+)\*\*: (.+)$/gm)) {
-      if (ats! in proposed) proposed[ats as keyof DiscoveredCompanies].push(...[...slugs!.matchAll(/`([^`]+)`/g)].map((match) => match[1]!));
-    }
+  const recent = pulls.filter((pull) => pull.head.ref.startsWith(BRANCH_PREFIX) && Date.parse(pull.closed_at ?? '') >= since);
+  let proposed = emptyByAts<string>();
+  for (const pull of recent) {
+    const slugs = proposedIn(pull.body ?? '');
+    if (count(slugs) === 0) ctx.log.warn(`Discovery: no company could be read from pull request #${pull.number}; the ones it turned down may be proposed again`);
+    proposed = mergeDiscovered(proposed, slugs);
   }
   return proposed;
 }
@@ -53,8 +74,9 @@ function count(companies: DiscoveredCompanies): number {
 
 /**
  * Weekly job: runs the `discovery.queries` through SerpAPI, picks the company slugs out of the career
- * page links, keeps the ones that are not in `companies.yml` yet, that no earlier discovery pull request
- * proposed and whose board answers with at least one posting, and opens a pull request that adds them. Nothing enters collection until you merge it.
+ * page links, keeps the ones that are not in `companies.yml` yet, that no discovery pull request proposed
+ * in the last `discovery.forget_after_days` and whose board lists a posting that passes the title filter,
+ * and opens a pull request that adds them. Nothing enters collection until you merge it.
  */
 export async function discover(ctx: Context, options: DiscoverOptions = {}): Promise<DiscoverResult> {
   const empty: DiscoveredCompanies = emptyByAts<string>();
@@ -88,7 +110,8 @@ export async function discover(ctx: Context, options: DiscoverOptions = {}): Pro
   const base = repository.default_branch;
   const current = await readFileOnBranch(ctx, path, base);
   const listed = listedSlugs(parseCompaniesText(current?.text ?? ''));
-  const proposed = await proposedBefore(ctx);
+  const proposed = await proposedBefore(ctx, options.now ?? new Date());
+  const filter = createFilter(ctx.config);
 
   const links: string[] = [...archived];
   for (const query of searching ? discovery.queries.slice(0, discovery.max_searches) : []) {
@@ -101,7 +124,7 @@ export async function discover(ctx: Context, options: DiscoverOptions = {}): Pro
   const found: DiscoveredCompanies = emptyByAts<string>();
   for (const ats of Object.keys(found) as Array<keyof DiscoveredCompanies>) {
     for (const slug of candidates[ats].filter((candidate) => !listed[ats].has(candidate) && !proposed[ats].includes(candidate))) {
-      if (await hasPostings(ctx, adapters[ats], slug, http, options.now ?? new Date())) found[ats].push(slug);
+      if (await hasRelevantPostings(ctx, adapters[ats], slug, http, filter, options.now ?? new Date())) found[ats].push(slug);
     }
   }
 
@@ -143,13 +166,11 @@ export async function discover(ctx: Context, options: DiscoverOptions = {}): Pro
     base,
     title: `Review ${total} discovered ${total === 1 ? 'company' : 'companies'}`,
     body: [
-      'job-radar found these career pages through the discovery searches. Each one answered with at least one posting.',
+      'job-radar found these career pages through the discovery searches. Each one lists at least one posting that passes your title filter.',
       '',
-      ...(Object.keys(found) as Array<keyof DiscoveredCompanies>)
-        .filter((ats) => found[ats].length > 0)
-        .map((ats) => `- **${ats}**: ${found[ats].map((slug) => `\`${slug}\``).join(', ')}`),
+      ...proposalLines(found),
       '',
-      'Merge to start collecting from them, or delete the lines you do not want first. Companies left out, or a closed pull request, are not proposed again; add them to companies.yml by hand to bring one back.',
+      `Merge to start collecting from them, or delete the lines you do not want first. Companies left out, or a closed pull request, are not proposed again for ${ctx.config.discovery.forget_after_days} days (discovery.forget_after_days); add one to companies.yml by hand to bring it back sooner.`,
     ].join('\n'),
   });
   ctx.log.info(`Discovery: opened pull request #${pull.number} with ${total} company(ies) — ${summary}`);
@@ -167,12 +188,16 @@ export async function readFileOnBranch(ctx: Context, path: string, ref: string):
   }
 }
 
-/** A guessed company only counts when its board exists and lists something: it filters out dead links and typos. */
-async function hasPostings(
+/**
+ * A guessed company only counts when its board exists and lists a posting that passes the title filter: it
+ * filters out dead links, typos and companies that are not hiring for what you search.
+ */
+async function hasRelevantPostings(
   ctx: Context,
   adapter: AnySourceAdapter | undefined,
   slug: string,
   http: HttpClient,
+  filter: JobFilter,
   now: Date,
 ): Promise<boolean> {
   if (!adapter) return false;
@@ -185,7 +210,7 @@ async function hasPostings(
     warn: () => undefined,
   };
   try {
-    return (await adapter.fetch(fetchContext)).length > 0;
+    return (await adapter.fetch(fetchContext)).some((raw) => isRelevantPosting(adapter, filter, raw));
   } catch {
     ctx.log.info(`Discovery: ${adapter.id}/${slug} did not answer like a career page; left out`);
     return false;
