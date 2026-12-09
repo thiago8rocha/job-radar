@@ -100,7 +100,7 @@ Each source is an independent adapter, switched on or off by the config. There a
 - `site:jobs.lever.co "quality assurance"`
 - `site:jobs.ashbyhq.com QA`
 
-A board is proposed only when it lists a posting that passes the title filter, the same check `sweep` uses, so companies hiring only outside your search (retail, law firms, industrial quality) never reach the review.
+A board is proposed only when it lists a posting that matches `search.include`, so companies hiring only outside your search (retail, law firms, industrial quality) never reach the review. `search.exclude` is left out of this check: it screens postings by level (junior, mid-level, internship), and a company with only such an opening today still has the team that can open a senior one later.
 
 The review is remembered through the pull requests themselves: before checking any board, `discover` reads the slugs listed in the body of the discovery pull requests closed in the last `discovery.forget_after_days` (default 180) and skips them. Merged ones are already in `companies.yml`; the rest were turned down, by deleting their line or closing the pull request, and proposing them every week would only repeat the review. Once that window passes, a turned-down company is checked again and comes back only if it now has a matching posting. No state file is needed. The body is written and read by `proposalLines` and `proposedIn`, side by side with a round-trip test, and a closed discovery pull request with no readable company logs a warning, so a format change cannot quietly bring the turned-down companies back.
 
