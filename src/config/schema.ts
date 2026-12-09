@@ -99,8 +99,10 @@ export const configSchema = z.object({
       max_searches: z.number().int().positive().default(8),
       /** Cap on Wayback Machine queries per run, which find tenants of ATS with no search of their own; 0 turns them off. */
       max_archive_queries: z.number().int().nonnegative().default(10),
+      /** Days a company left out of a discovery pull request stays out before it can be proposed again. */
+      forget_after_days: z.number().int().positive().default(180),
     })
-    .default({ enabled: false, queries: [], max_searches: 8, max_archive_queries: 10 }),
+    .default({ enabled: false, queries: [], max_searches: 8, max_archive_queries: 10, forget_after_days: 180 }),
 
   issues: z
     .object({

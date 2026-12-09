@@ -100,6 +100,10 @@ Each source is an independent adapter, switched on or off by the config. There a
 - `site:jobs.lever.co "quality assurance"`
 - `site:jobs.ashbyhq.com QA`
 
+A board is proposed only when it lists a posting that passes the title filter, the same check `sweep` uses, so companies hiring only outside your search (retail, law firms, industrial quality) never reach the review.
+
+The review is remembered through the pull requests themselves: before checking any board, `discover` reads the slugs listed in the body of the discovery pull requests closed in the last `discovery.forget_after_days` (default 180) and skips them. Merged ones are already in `companies.yml`; the rest were turned down, by deleting their line or closing the pull request, and proposing them every week would only repeat the review. Once that window passes, a turned-down company is checked again and comes back only if it now has a matching posting. No state file is needed. The body is written and read by `proposalLines` and `proposedIn`, side by side with a round-trip test, and a closed discovery pull request with no readable company logs a warning, so a format change cannot quietly bring the turned-down companies back.
+
 **Considered and not added.** Remotive: its public API reportedly ignores the category and search parameters and returns a small feed delayed by 24 hours. Torre: no documented public API. Vagas.com.br and Jobbol: behind Cloudflare. Catho and Indeed: their `robots.txt` forbids it. Programathor, Coodesh, Remotar and 99jobs: other projects found no usable public endpoint.
 
 **Off the table:** direct scraping of LinkedIn, Indeed and Glassdoor. Their terms of use forbid it and blocks are frequent.
