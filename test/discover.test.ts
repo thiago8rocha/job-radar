@@ -92,8 +92,10 @@ discovery:
   max_archive_queries: 0
 `;
 
-  function setup(configText = CONFIG, current: string | null = COMPANIES, openPulls: Array<{ number: number; head: { ref: string } }> = []) {
+  type Pull = { number: number; head: { ref: string }; body?: string };
+  function setup(configText = CONFIG, current: string | null = COMPANIES, openPulls: Pull[] = [], closedPulls: Pull[] = []) {
     const fake = fakeContext();
+    (fake.ctx.octokit as any).paginate = vi.fn(async () => closedPulls);
     fake.ctx.config = parseConfig(configText);
     const rest = fake.ctx.octokit.rest as any;
     rest.repos = {
@@ -168,6 +170,25 @@ discovery:
     expect(result.pullRequest).toBe(5);
     expect(rest.pulls.create).not.toHaveBeenCalled();
     expect(rest.git.createRef).not.toHaveBeenCalled();
+  });
+
+  it('does not propose again what an earlier discovery pull request proposed', async () => {
+    mockSearch(['https://boards.greenhouse.io/gitlab/jobs/1', 'https://boards.greenhouse.io/ghost/jobs/2', 'https://boards.greenhouse.io/stripe/jobs/3']);
+    server.use(
+      http.get('https://boards-api.greenhouse.io/v1/boards/stripe/jobs', () => board(1)),
+      http.get('https://boards-api.greenhouse.io/v1/boards/gitlab/jobs', () => {
+        throw new Error('a company turned down before must not be checked again');
+      }),
+      http.get('https://boards-api.greenhouse.io/v1/boards/ghost/jobs', () => {
+        throw new Error('a company turned down before must not be checked again');
+      }),
+    );
+    const turnedDown = { number: 3, head: { ref: 'job-radar/discovery-2026-10-02' }, body: '- **greenhouse**: `gitlab`, `ghost`\n- **quickin**: `acme`' };
+    const unrelated = { number: 4, head: { ref: 'feature/x' }, body: '- **greenhouse**: `stripe`' };
+    const { ctx, rest } = setup(CONFIG, COMPANIES, [], [turnedDown, unrelated]);
+    const result = await discover(ctx, options());
+    expect(result.found).toEqual({ ...emptyByAts(), greenhouse: ['stripe'] });
+    expect((ctx.octokit as any).paginate).toHaveBeenCalledWith(rest.pulls.list, expect.objectContaining({ state: 'closed' }));
   });
 
   it('only reports in a dry run', async () => {

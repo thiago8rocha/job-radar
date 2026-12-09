@@ -35,14 +35,26 @@ function mergeDiscovered(a: DiscoveredCompanies, b: DiscoveredCompanies): Discov
   return merged;
 }
 
+/** Every slug an earlier discovery pull request proposed: merged ones are listed, the rest were turned down. */
+async function proposedBefore(ctx: Context): Promise<DiscoveredCompanies> {
+  const proposed = emptyByAts<string>();
+  const pulls = await ctx.octokit.paginate(ctx.octokit.rest.pulls.list, { ...ctx.repo, state: 'closed', per_page: 100 });
+  for (const pull of pulls.filter((candidate) => candidate.head.ref.startsWith(BRANCH_PREFIX))) {
+    for (const [, ats, slugs] of (pull.body ?? '').matchAll(/^- \*\*(\w+)\*\*: (.+)$/gm)) {
+      if (ats! in proposed) proposed[ats as keyof DiscoveredCompanies].push(...[...slugs!.matchAll(/`([^`]+)`/g)].map((match) => match[1]!));
+    }
+  }
+  return proposed;
+}
+
 function count(companies: DiscoveredCompanies): number {
   return Object.values(companies).reduce((sum, list) => sum + list.length, 0);
 }
 
 /**
  * Weekly job: runs the `discovery.queries` through SerpAPI, picks the company slugs out of the career
- * page links, keeps the ones that are not in `companies.yml` yet and whose board answers with at least one
- * posting, and opens a pull request that adds them. Nothing enters collection until you merge it.
+ * page links, keeps the ones that are not in `companies.yml` yet, that no earlier discovery pull request
+ * proposed and whose board answers with at least one posting, and opens a pull request that adds them. Nothing enters collection until you merge it.
  */
 export async function discover(ctx: Context, options: DiscoverOptions = {}): Promise<DiscoverResult> {
   const empty: DiscoveredCompanies = emptyByAts<string>();
@@ -76,6 +88,7 @@ export async function discover(ctx: Context, options: DiscoverOptions = {}): Pro
   const base = repository.default_branch;
   const current = await readFileOnBranch(ctx, path, base);
   const listed = listedSlugs(parseCompaniesText(current?.text ?? ''));
+  const proposed = await proposedBefore(ctx);
 
   const links: string[] = [...archived];
   for (const query of searching ? discovery.queries.slice(0, discovery.max_searches) : []) {
@@ -87,7 +100,7 @@ export async function discover(ctx: Context, options: DiscoverOptions = {}): Pro
   const candidates = mergeDiscovered(companiesFromLinks(links), harvested);
   const found: DiscoveredCompanies = emptyByAts<string>();
   for (const ats of Object.keys(found) as Array<keyof DiscoveredCompanies>) {
-    for (const slug of candidates[ats].filter((candidate) => !listed[ats].has(candidate))) {
+    for (const slug of candidates[ats].filter((candidate) => !listed[ats].has(candidate) && !proposed[ats].includes(candidate))) {
       if (await hasPostings(ctx, adapters[ats], slug, http, options.now ?? new Date())) found[ats].push(slug);
     }
   }
@@ -136,7 +149,7 @@ export async function discover(ctx: Context, options: DiscoverOptions = {}): Pro
         .filter((ats) => found[ats].length > 0)
         .map((ats) => `- **${ats}**: ${found[ats].map((slug) => `\`${slug}\``).join(', ')}`),
       '',
-      'Merge to start collecting from them, or delete the lines you do not want first. Closing the pull request discards the proposal.',
+      'Merge to start collecting from them, or delete the lines you do not want first. Companies left out, or a closed pull request, are not proposed again; add them to companies.yml by hand to bring one back.',
     ].join('\n'),
   });
   ctx.log.info(`Discovery: opened pull request #${pull.number} with ${total} company(ies) — ${summary}`);
