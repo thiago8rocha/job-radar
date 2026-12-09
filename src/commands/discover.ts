@@ -75,7 +75,7 @@ function count(companies: DiscoveredCompanies): number {
 /**
  * Weekly job: runs the `discovery.queries` through SerpAPI, picks the company slugs out of the career
  * page links, keeps the ones that are not in `companies.yml` yet, that no discovery pull request proposed
- * in the last `discovery.forget_after_days` and whose board lists a posting that passes the title filter,
+ * in the last `discovery.forget_after_days` and whose board lists a posting that matches `search.include`,
  * and opens a pull request that adds them. Nothing enters collection until you merge it.
  */
 export async function discover(ctx: Context, options: DiscoverOptions = {}): Promise<DiscoverResult> {
@@ -111,7 +111,8 @@ export async function discover(ctx: Context, options: DiscoverOptions = {}): Pro
   const current = await readFileOnBranch(ctx, path, base);
   const listed = listedSlugs(parseCompaniesText(current?.text ?? ''));
   const proposed = await proposedBefore(ctx, options.now ?? new Date());
-  const filter = createFilter(ctx.config);
+  // search.exclude drops postings (Júnior, Pleno, Estágio), not companies: one with only a mid-level QA opening today still has a QA team.
+  const filter = createFilter({ ...ctx.config, search: { ...ctx.config.search, exclude: [] } });
 
   const links: string[] = [...archived];
   for (const query of searching ? discovery.queries.slice(0, discovery.max_searches) : []) {
@@ -166,7 +167,7 @@ export async function discover(ctx: Context, options: DiscoverOptions = {}): Pro
     base,
     title: `Review ${total} discovered ${total === 1 ? 'company' : 'companies'}`,
     body: [
-      'job-radar found these career pages through the discovery searches. Each one lists at least one posting that passes your title filter.',
+      'job-radar found these career pages through the discovery searches. Each one lists at least one posting that matches your search terms.',
       '',
       ...proposalLines(found),
       '',
@@ -189,7 +190,7 @@ export async function readFileOnBranch(ctx: Context, path: string, ref: string):
 }
 
 /**
- * A guessed company only counts when its board exists and lists a posting that passes the title filter: it
+ * A guessed company only counts when its board exists and lists a posting that matches the search terms: it
  * filters out dead links, typos and companies that are not hiring for what you search.
  */
 async function hasRelevantPostings(

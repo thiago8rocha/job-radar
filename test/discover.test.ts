@@ -216,6 +216,18 @@ discovery:
     expect(proposedIn(['Intro', '', ...proposalLines(found), '', 'Outro'].join('\n'))).toEqual(found);
   });
 
+  it('proposes a board whose only matching posting is at a level search.exclude drops', async () => {
+    mockSearch(['https://boards.greenhouse.io/midshop/jobs/1']);
+    server.use(
+      http.get('https://boards-api.greenhouse.io/v1/boards/midshop/jobs', () =>
+        HttpResponse.json({ jobs: [{ id: 1, title: 'QA Pleno', absolute_url: 'https://x.test/1' }] }),
+      ),
+    );
+    const { ctx } = setup(CONFIG.replace('include: [QA]', 'include: [QA]\n  exclude: [Pleno]'));
+    const result = await discover(ctx, options());
+    expect(result.found.greenhouse).toEqual(['midshop']);
+  });
+
   it('leaves out boards with no posting that passes the title filter', async () => {
     mockSearch(['https://boards.greenhouse.io/bakery/jobs/1']);
     server.use(
