@@ -39,7 +39,7 @@ export function canonicalUrl(value: string): string | undefined {
 }
 
 // Aggregators that charge the candidate a subscription before letting them apply.
-const PAYWALLED_HOSTS = ['jobleads.com', 'jobleads.io'];
+const PAYWALLED_HOSTS = ['jobleads.com', 'jobleads.io', 'remjobs.works'];
 
 /** True when the link is on the domain or one of its subdomains. */
 export function isOnDomain(link: string, domain: string): boolean {
