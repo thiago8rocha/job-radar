@@ -4,11 +4,6 @@ on:
   issues:
     types: [labeled]
 
-# One run per issue at a time, so quick label changes are applied in order.
-concurrency:
-  group: sync-status-${{ github.event.issue.number }}
-  cancel-in-progress: false
-
 permissions:
   issues: write
   contents: read
@@ -17,6 +12,11 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     if: startsWith(github.event.label.name, 'status:')
+    # One run per issue at a time, so quick label changes are applied in order. Set on the job, not the
+    # workflow, so the skipped runs of the other labels added together never cancel the pending status run.
+    concurrency:
+      group: sync-status-${{ github.event.issue.number }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v5          # reads job-radar.config.yml
       - uses: thiago8rocha/job-radar@v1
