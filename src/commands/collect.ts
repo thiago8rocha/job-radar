@@ -16,6 +16,7 @@ import { addLabels, ensureLabels, removeLabel } from '../github/labels.js';
 import { addIssueToProject, setFieldValue, type Project } from '../github/project.js';
 import { companiesFromLinks } from '../discovery/links.js';
 import { dedupe, KNOWN_SOURCE, knownFromIssues, type Duplicate, type KnownJobs } from '../pipeline/dedup.js';
+import { describedIssues, describeJob, findNearDuplicate, type NearDuplicate } from '../pipeline/near-duplicate.js';
 import { isRepost, priorIssuesByKey, repostAction, repostMarker, type PriorIssue } from '../pipeline/repost.js';
 import { regionsOf } from '../pipeline/eligibility.js';
 import { canonicalUrl } from '../pipeline/url.js';
@@ -100,12 +101,13 @@ export function describeLocation(job: Job, today: Date): string {
   return [where, brasiliaHours(job.description, today)].filter(Boolean).join(' · ');
 }
 
-function labelsFor(job: Job, signals: Signal[]): { names: string[]; dynamic: LabelDef[] } {
+function labelsFor(job: Job, signals: Signal[], nearDuplicate?: NearDuplicate): { names: string[]; dynamic: LabelDef[] } {
   const dynamic = [
     dynamicLabel('found', job.source),
     job.atsApply ? dynamicLabel('ats', job.source) : undefined,
     ...job.contracts.map((contract) => dynamicLabel('contract', contract)),
     ...signals.map(({ kind }) => dynamicLabel('signal', kind)),
+    nearDuplicate ? dynamicLabel('signal', 'possible duplicate') : undefined,
   ].filter((label): label is LabelDef => label !== undefined);
 
   const brazilian = [...job.locations, ...(job.restrictions ?? [])].some((place) => regionsOf(place).includes('brazil'));
@@ -293,9 +295,11 @@ export async function collect(ctx: Context, options: CollectOptions = {}): Promi
   }
 
   let created = 0;
+  const described = describedIssues(issues.filter((issue) => !issue.pull_request));
   if (dryRun) {
     for (const job of batch) {
-      ctx.log.info(`[dry-run] ${issueTitle(job.company, job.title)} (${job.source}) ${job.applyUrl}`);
+      const nearDuplicate = findNearDuplicate(job, described);
+      ctx.log.info(`[dry-run] ${issueTitle(job.company, job.title)} (${job.source}) ${job.applyUrl}${nearDuplicate ? ` (possible duplicate of #${nearDuplicate.issue})` : ''}`);
       bySource.get(job.source)!.created++;
     }
     created = batch.length;
@@ -308,13 +312,15 @@ export async function collect(ctx: Context, options: CollectOptions = {}): Promi
     );
     try {
       for (const [index, job] of batch.entries()) {
-        const issue = await writeIssue(ctx, project, labelNames, job, now, insights.get(job.id));
+        const nearDuplicate = findNearDuplicate(job, described);
+        const issue = await writeIssue(ctx, project, labelNames, job, now, insights.get(job.id), nearDuplicate);
+        described.push(describeJob(issue, job.title, job.description));
         state.jobs[job.id] = { issue, seenAt: now.toISOString() };
         state.backlog = state.backlog.filter((entry) => entry.job.id !== job.id);
         weekStats(state, job.source, now).unique++;
         bySource.get(job.source)!.created++;
         created++;
-        ctx.log.info(`Created #${issue} ${issueTitle(job.company, job.title)} (${job.source})`);
+        ctx.log.info(`Created #${issue} ${issueTitle(job.company, job.title)} (${job.source})${nearDuplicate ? `, possible duplicate of #${nearDuplicate.issue}` : ''}`);
         if (delayMs > 0 && index < batch.length - 1) await sleep(delayMs);
       }
     } finally {
@@ -490,6 +496,10 @@ const SIGNAL_NAMES: Record<Signal['kind'], string> = {
   scam: 'possible scam',
 };
 
+function nearDuplicateLine({ issue, similarity }: NearDuplicate): string {
+  return `**Possible duplicate of:** #${issue} (same role, ${Math.round(similarity * 100)}% of the description in common)`;
+}
+
 function signalLine({ kind, quote }: Signal): string {
   return `**Signal (${SIGNAL_NAMES[kind]}):** "${sanitizeForIssue(quote)}"`;
 }
@@ -501,6 +511,7 @@ async function writeIssue(
   job: Job,
   today: Date,
   insight?: JobInsight,
+  nearDuplicate?: NearDuplicate,
 ): Promise<number> {
   const stated = job.contracts.length > 0;
   const read = (insight?.contract ?? []).map((name) => KNOWN_CONTRACTS.get(name.trim().toLowerCase())).filter((name): name is string => Boolean(name));
@@ -513,7 +524,7 @@ async function writeIssue(
 
   const signals = detectSignals(`${job.title}
 ${job.description}`);
-  const { names: baseNames, dynamic } = labelsFor(withContracts, signals);
+  const { names: baseNames, dynamic } = labelsFor(withContracts, signals, nearDuplicate);
   const names = insight ? [...baseNames, `fit:${insight.fit}`] : baseNames;
   const missing = dynamic.filter((label) => !knownLabels.has(label.name));
   if (missing.length > 0) {
@@ -530,7 +541,7 @@ ${job.description}`);
       postedOn: job.postedAt?.slice(0, 10),
       compensation: job.compensation ?? aiCompensation,
       source: job.foundBy ? `${job.source} (${job.foundBy})` : job.source,
-      extraLines: [...(insight ? insightLines(insight, today) : []), ...signals.map(signalLine)],
+      extraLines: [...(insight ? insightLines(insight, today) : []), ...signals.map(signalLine), ...(nearDuplicate ? [nearDuplicateLine(nearDuplicate)] : [])],
       excerpt: buildExcerpt(job.description, ctx.config.search.highlight),
       fullDescription: sanitizeForIssue(truncate(job.description, 8000)),
       markerId: job.id,

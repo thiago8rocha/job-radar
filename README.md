@@ -112,6 +112,8 @@ The Action takes `command` plus `github-token`. The same commands run locally wi
 
 A job counts as a duplicate when its source id, its application link, its company and title, or its company and posting code match one that already has an issue, open or closed. Company names are compared without legal suffixes, so "Plata" and "Banco Plata, S.A." are the same company, and a bracketed code, a `[Exclusiva PCD]` tag or a region tag such as `- Brazil` or `(LATAM based)` in the title does not make a job new.
 
+When a source uses another name for the company (a board slug such as `evorait-us` for "Evora Group"), that rule misses. Such a job still gets its issue, but when another issue has the same role and nearly the same description (75% or more of its word triples in common), the new one gets the `signal:possible-duplicate` label and a `**Possible duplicate of:** #N` line, so you decide whether to close it. Nothing is dropped on that guess.
+
 When a posting states working hours with a time zone (`9am–5pm ET`), the issue shows them in Brasília time, using the zone's rules on the collection date.
 
 ## Sources
