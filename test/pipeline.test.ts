@@ -132,6 +132,16 @@ describe('filter', () => {
     expect(detectSeniority({ title: 'Líder de QA Sênior', seniority: [] })).toEqual(expect.arrayContaining(['senior', 'lead']));
   });
 
+  it('trusts the level in the title over the source field', () => {
+    for (const title of ['Analista de Qualidade de Software Jr', 'Analista de Qualidade PL', 'Mid Quality Engineer', 'Middle QA Engineer (Capital Markets)', 'Analista de Testes Automatizados JR/PL', 'QA Semi Sr', 'QA Test Automation | Mid (Remote)']) {
+      expect(check({ title, seniority: ['senior'] }).ok, title).toBe(false);
+    }
+    expect(check({ title: 'QA Mid/Senior', seniority: ['senior'] }).ok).toBe(true);
+    expect(check({ title: 'Senior QA Engineer', seniority: ['junior'] }).ok).toBe(true);
+    expect(check({ title: 'QA Engineer PL/SQL', seniority: ['senior'] }).ok).toBe(true);
+    expect(detectSeniority({ title: 'QA Semi Senior', seniority: [] })).toEqual(['mid']);
+  });
+
   it('reads a posting that states no level as senior when it asks for 5+ years of experience', () => {
     const years = (description: string) => check({ title: 'QA Engineer', description }).ok;
     expect(years('You bring 5+ years of experience in test automation.')).toBe(true);
