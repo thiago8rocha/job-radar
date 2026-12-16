@@ -14,7 +14,22 @@ const SENIORITY_KEYWORDS: Record<string, string[]> = {
   specialist: ['especialista', 'specialist'],
   staff: ['staff', 'principal'],
   lead: ['lead', 'lider', 'head'],
+  junior: ['junior', 'jr'],
+  mid: ['pleno', 'pl', 'mid', 'middle', 'mid level', 'intermediate', 'semisenior', 'ssr'],
 };
+
+/** Phrases that would otherwise read as another level: "Semi Sr" is mid, and the "PL" in "PL/SQL" is not "pleno". */
+const TITLE_PHRASES: Array<[RegExp, string]> = [
+  [/\bsemi\s*(?:senior|sr)\b/g, 'semisenior'],
+  [/\bpl\s+sql\b/g, 'plsql'],
+];
+
+function titleLevels(title: string): string[] {
+  const text = TITLE_PHRASES.reduce((value, [pattern, replacement]) => value.replace(pattern, replacement), normalizeText(title));
+  return Object.entries(SENIORITY_KEYWORDS)
+    .filter(([, keywords]) => keywords.some((keyword) => containsTerm(text, keyword)))
+    .map(([level]) => level);
+}
 
 /** Years of experience at which a posting that states no level is read as senior. */
 const SENIOR_MIN_YEARS = 5;
@@ -37,14 +52,17 @@ export interface FilterResult {
   reason?: string;
 }
 
-/** Seniority levels a job states, from the source's own field and from words in the title; failing both, senior if the description asks for years of experience. */
+/**
+ * Seniority levels a job states. The title wins over the source's own field, which some sources fill
+ * with a default (LinkedIn reads "Not Applicable" as senior); failing both, senior if the description
+ * asks for years of experience.
+ */
 export function detectSeniority(job: Pick<Job, 'title' | 'seniority'> & { description?: string }): string[] {
-  const found = new Set(job.seniority.map((level) => level.toLowerCase()));
-  for (const [level, keywords] of Object.entries(SENIORITY_KEYWORDS)) {
-    if (keywords.some((keyword) => containsTerm(job.title, keyword))) found.add(level);
-  }
-  if (found.size === 0 && job.description && asksForSeniorExperience(job.description)) found.add('senior');
-  return [...found];
+  const fromTitle = titleLevels(job.title);
+  if (fromTitle.length > 0) return fromTitle;
+  const fromSource = [...new Set(job.seniority.map((level) => level.toLowerCase()))];
+  if (fromSource.length > 0) return fromSource;
+  return job.description && asksForSeniorExperience(job.description) ? ['senior'] : [];
 }
 
 /** Work model of the job, reconciling the source's field with the title, locations and description. */
