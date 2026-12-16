@@ -509,3 +509,52 @@ describe('run budget', () => {
     expect(deadlines.beta! - before).toBeLessThan(181_000);
   });
 });
+
+describe('possible duplicates', () => {
+  const posting =
+    'The Quality Assurance Engineer is responsible for validating the quality, functionality and performance of platform applications. ' +
+    'You will design, implement and execute test cases, automate tests and report defects to ensure the delivery of high quality software. ' +
+    'Requirements: five years of hands-on experience in software testing, REST and SOAP API testing, and familiarity with Agile and Scrum.';
+  const copy = (id: string, source: string, company: string) =>
+    job({ id, source, company, title: 'Senior QA Engineer', applyUrl: `https://${source}.test/${id}`, description: posting });
+
+  it('creates the second copy of a posting under another company name, flagged and pointing to the first', async () => {
+    const fake = setup();
+    const result = await run(fake, {
+      alpha: adapter('alpha', [copy('alpha:evora:1', 'alpha', 'evorait-us')]),
+      beta: adapter('beta', [copy('beta:evora:2', 'beta', 'Evora Group')]),
+    });
+
+    expect(result.created).toBe(2);
+    const [first, second] = fake.issues.create.mock.calls.map((call) => call[0] as any);
+    expect(first.labels).not.toContain('signal:possible-duplicate');
+    expect(second.labels).toContain('signal:possible-duplicate');
+    expect(second.body).toMatch(/\*\*Possible duplicate of:\*\* #101 \(same role, 100% of the description in common\)/);
+  });
+
+  it('flags a copy of an existing issue without dropping it', async () => {
+    const fake = setup(CONFIG, {
+      existingIssues: [
+        {
+          number: 457,
+          title: '[evorait-us] Senior QA Engineer',
+          body: `**Apply:** https://alpha.test/old\n<details>\n<summary>Full description</summary>\n\n${posting}\n\n</details>\n<!-- job-radar:id=alpha:evora:old -->`,
+        },
+      ],
+    });
+    await run(fake, { beta: adapter('beta', [copy('beta:evora:2', 'beta', 'Evora Group')]) });
+
+    const call = fake.issues.create.mock.calls[0]![0] as any;
+    expect(call.labels).toContain('signal:possible-duplicate');
+    expect(call.body).toContain('**Possible duplicate of:** #457');
+  });
+
+  it('leaves jobs with the same title and a different description alone', async () => {
+    const fake = setup();
+    await run(fake, {
+      alpha: adapter('alpha', [copy('alpha:a:1', 'alpha', 'Acme')]),
+      beta: adapter('beta', [job({ id: 'beta:b:2', source: 'beta', company: 'Bravo', title: 'Senior QA Engineer', applyUrl: 'https://beta.test/2', description: `${posting.slice(0, 40)} Playwright, Cypress and k6 for a payments company in São Paulo, with a hybrid schedule and a team of twelve engineers working on checkout, billing and onboarding flows.` })]),
+    });
+    for (const call of fake.issues.create.mock.calls) expect((call[0] as any).labels).not.toContain('signal:possible-duplicate');
+  });
+});
