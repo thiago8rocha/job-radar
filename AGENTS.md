@@ -13,7 +13,7 @@
 - One logical change per commit.
 
 ## Project
-- Design lives in docs/DESIGN.md. Build one phase at a time; do not start the next phase unless asked.
+- docs/DESIGN.md records the design decisions; new features follow it or update it in the same PR.
 - Stack: Node 24+, TypeScript, zod, Vitest, msw, Octokit.
 - Every adapter validates responses with a zod schema and has contract tests with recorded fixtures.
 - Never commit personal data, tokens or a real config; examples live in examples/.
