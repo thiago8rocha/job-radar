@@ -18,3 +18,8 @@
 - Every adapter validates responses with a zod schema and has contract tests with recorded fixtures.
 - Never commit personal data, tokens or a real config; examples live in examples/.
 - License: MIT.
+
+## Check before committing
+- `npm run typecheck && npm test && npm run build && git diff --exit-code -- dist/index.cjs`
+- Commit the rebuilt dist/index.cjs together with the src/ change: consumers run it through
+  `uses: thiago8rocha/job-radar@v1`, and CI fails if it is stale.
