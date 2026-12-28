@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -238,7 +239,7 @@ ai: { enabled: true, max_calls_per_run: 2 }
   const run = (ai: { client: ChatClient; profile: string } | undefined, list = jobs) => {
     const fake = fakeContext();
     fake.ctx.config = parseConfig(CONFIG);
-    return collect(fake.ctx, { adapters: { alpha: adapter(list) }, statePath: `${process.env.TEMP}/job-radar-ai-${Math.random()}.json`, companiesStatePath: `${process.env.TEMP}/job-radar-ai-companies-${Math.random()}.json`, now: new Date('2026-10-16T12:00:00Z'), delayMs: 0, ai }).then(() => fake);
+    return collect(fake.ctx, { adapters: { alpha: adapter(list) }, statePath: `${tmpdir()}/job-radar-ai-${Math.random()}.json`, companiesStatePath: `${tmpdir()}/job-radar-ai-companies-${Math.random()}.json`, now: new Date('2026-10-16T12:00:00Z'), delayMs: 0, ai }).then(() => fake);
   };
 
   it('adds the fit label, the AI lines and the full description to each issue', async () => {
@@ -281,7 +282,7 @@ ai: { enabled: true, max_calls_per_run: 2 }
     const fake = fakeContext();
     fake.ctx.config = parseConfig(small);
     fake.ctx.config.issues.max_per_run = 2;
-    await collect(fake.ctx, { adapters: { alpha: adapter(jobs) }, statePath: `${process.env.TEMP}/job-radar-ai-${Math.random()}.json`, companiesStatePath: `${process.env.TEMP}/job-radar-ai-companies-${Math.random()}.json`, now: new Date('2026-10-16T12:00:00Z'), delayMs: 0, ai: { client, profile: 'p' } });
+    await collect(fake.ctx, { adapters: { alpha: adapter(jobs) }, statePath: `${tmpdir()}/job-radar-ai-${Math.random()}.json`, companiesStatePath: `${tmpdir()}/job-radar-ai-companies-${Math.random()}.json`, now: new Date('2026-10-16T12:00:00Z'), delayMs: 0, ai: { client, profile: 'p' } });
 
     expect(client.complete).toHaveBeenCalledTimes(3);
     const created = fake.issues.create.mock.calls.map((call) => ({ title: (call[0] as any).title, fit: ((call[0] as any).labels as string[]).find((name) => name.startsWith('fit:')) }));
