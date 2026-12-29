@@ -172,6 +172,16 @@ describe('lever', () => {
     expect(job.applyUrl).toMatch(/^https:\/\/jobs\.lever\.co\//);
   });
 
+  it('keeps the sections Lever returns as lists, between the intro and the closing text', async () => {
+    server.use(http.get('https://api.lever.co/v0/postings/acme', () => HttpResponse.json(fixture('lever.json'))));
+    const raws = await lever.fetch(context(['acme']).ctx);
+    const { description } = lever.normalize(raws[0]!);
+
+    expect(description).toContain('What We Require\n• At least three years');
+    expect(description.indexOf('A World-Changing Company')).toBeLessThan(description.indexOf('What We Require'));
+    expect(description.indexOf('What We Require')).toBeLessThan(description.indexOf('Life at Palantir'));
+  });
+
   it('fails when the response is not a list', async () => {
     server.use(http.get('https://api.lever.co/v0/postings/acme', () => HttpResponse.json({ error: 'x' })));
     await expect(lever.fetch(context(['acme']).ctx)).rejects.toBeInstanceOf(SchemaError);
