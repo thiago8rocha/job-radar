@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { CompanyRef } from '../config/schema.js';
 import type { Job } from '../domain/job.js';
 import { canonicalUrl } from '../pipeline/url.js';
+import { htmlToText } from '../util/text.js';
 import { resolveBoard } from './ats.js';
 import { companyName, forEachCompany, formatRange, isoFromEpoch, jobId, workModelFrom } from './common.js';
 import type { SourceAdapter } from './types.js';
@@ -25,6 +26,7 @@ const postingSchema = z.object({
     .nullish(),
   descriptionPlain: z.string().nullish(),
   additionalPlain: z.string().nullish(),
+  lists: z.array(z.object({ text: z.string().nullish(), content: z.string().nullish() })).nullish(),
   salaryRange: z
     .object({
       min: z.number().nullish(),
@@ -77,7 +79,13 @@ export const lever: SourceAdapter<LeverRaw> = {
       compensation: formatRange(salary?.min, salary?.max, salary?.currency, salary?.interval),
       postedAt: isoFromEpoch(posting.createdAt ?? undefined, 'ms'),
       applyUrl: canonicalUrl(posting.hostedUrl) ?? posting.hostedUrl,
-      description: [posting.descriptionPlain, posting.additionalPlain].filter(Boolean).join('\n\n'),
+      description: [
+        posting.descriptionPlain,
+        ...(posting.lists ?? []).map((list) => [list.text?.trim(), htmlToText(list.content)].filter(Boolean).join('\n')),
+        posting.additionalPlain,
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
     };
   },
 };
